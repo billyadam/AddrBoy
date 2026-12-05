@@ -166,6 +166,15 @@ keys are errors, so a typo such as `eth` is not silently dropped. Put the `.sav`
 ROM with the same base name (`AddrBoy.sav`) for emulators, or copy it to the cartridge's
 save.
 
+## Web interface
+
+`web/` is a local web page for the same save file, as AuthBoy has: set the save's path once in
+`web/.env`, run `npm start` in `web/` (Node.js 24.7+, nothing to install), and open
+<http://localhost:8788>. It lists the wallets, shows each address with its QR Code and explorer
+links, and adds, edits, deletes, moves, and sorts wallets with the ROM's validation and save rules.
+Addresses added or changed there have no checked date, so confirm them on the handheld. See
+[web/README.md](web/README.md) for syncing and safety notes.
+
 ## Tests
 
 ```sh
@@ -206,6 +215,8 @@ checked on the target screen and lighting conditions.
 - `src/validation.cpp`: portable address validators.
 - `src/explorers.cpp`: network-specific explorer URL choices and QR payloads.
 - `tools/make_save.cpp`: save file generator from a JSON wallet list.
+- `web/`: local web interface for the save file (TypeScript ports of the save format,
+  validators, explorer links, and dates; AuthBoy web's QR port).
 - `include/addr6.h`: case-sensitive 5×7 address font with a 6-pixel advance.
 - `src/ui.cpp`, `src/ui_raster.bn_iwram.cpp`: locally adapted AuthBoy renderer.
 - `include/logo_bookboy.h`: the "Book Boy" logo tiles and theme palettes (from the logo handoff).
