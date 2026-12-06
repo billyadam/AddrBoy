@@ -1,7 +1,7 @@
 // Routes and request checks. Kept apart from main.ts so tests can start it on any port.
 //
 // Protections for a server on localhost (as AuthBoy's web interface):
-//   - Host must be localhost / 127.0.0.1 with our port (blocks DNS rebinding).
+//   - Host must be local or match the configured external origin (blocks DNS rebinding).
 //   - Requests that change something must be same-origin JSON POSTs (Origin checked).
 //   - A strict Content-Security-Policy; nothing is loaded from other sites.
 // The save holds public addresses only, so there's no password; what matters is that no other
@@ -33,12 +33,37 @@ const staticFiles: Record<string, { file: string; type: string }> = {
     "/qr.js": { file: "qr.ts", type: "text/javascript; charset=utf-8" },
     "/style.css": { file: "style.css", type: "text/css; charset=utf-8" },
     "/favicon.svg": { file: "favicon.svg", type: "image/svg+xml" },
+    "/favicon-net-link.svg": { file: "favicon-net-link.svg", type: "image/svg+xml" },
+    "/favicon-pocket-lcd.svg": { file: "favicon-pocket-lcd.svg", type: "image/svg+xml" },
+    "/favicon-phosphor.svg": { file: "favicon-phosphor.svg", type: "image/svg+xml" },
+    "/fonts/addrboy-fixed.otf": { file: "fonts/addrboy-fixed.otf", type: "font/otf" },
 };
 
 export interface AppOptions
 {
     port: number;
     publicDir: string;
+    externalOrigin?: string;
+}
+
+export function normalizeExternalOrigin(value: string): string
+{
+    try
+    {
+        const url = new URL(value);
+
+        if((url.protocol === "http:" || url.protocol === "https:") &&
+           ! url.username && ! url.password && url.pathname === "/" && ! url.search && ! url.hash)
+        {
+            return url.origin;
+        }
+    }
+    catch
+    {
+        // Report one configuration error for malformed URLs and unsupported values.
+    }
+
+    throw new Error("EXTERNAL_ORIGIN must be an http:// or https:// origin with no credentials, path, query or fragment.");
 }
 
 function send(response: http.ServerResponse, status: number, body: unknown): void
@@ -92,9 +117,17 @@ async function readJson(request: http.IncomingMessage): Promise<Record<string, u
 
 export function createApp(store: SaveStore, options: AppOptions): http.Server
 {
+    const externalOrigin = options.externalOrigin === undefined ? undefined : normalizeExternalOrigin(options.externalOrigin);
     const allowedHosts = new Set([`localhost:${options.port}`, `127.0.0.1:${options.port}`]);
     const allowedOrigins = new Set([...allowedHosts].map((host) => `http://${host}`));
-    const compiled = new Map<string, string>();
+
+    if(externalOrigin)
+    {
+        allowedHosts.add(new URL(externalOrigin).host);
+        allowedOrigins.add(externalOrigin);
+    }
+
+    const compiled = new Map<string, string | Buffer>();
 
     async function serveStatic(response: http.ServerResponse, route: { file: string; type: string }): Promise<void>
     {
@@ -102,8 +135,8 @@ export function createApp(store: SaveStore, options: AppOptions): http.Server
 
         if(body === undefined)
         {
-            const source = await fs.readFile(path.join(options.publicDir, route.file), "utf8");
-            body = route.file.endsWith(".ts") ? stripTypeScriptTypes(source, { mode: "strip" }) : source;
+            const source = await fs.readFile(path.join(options.publicDir, route.file));
+            body = route.file.endsWith(".ts") ? stripTypeScriptTypes(source.toString("utf8"), { mode: "strip" }) : source;
             compiled.set(route.file, body);
         }
 
@@ -138,7 +171,7 @@ export function createApp(store: SaveStore, options: AppOptions): http.Server
 
         const origin = request.headers.origin;
 
-        if(! origin || ! allowedOrigins.has(origin))
+        if(! origin || ! allowedOrigins.has(origin) || new URL(origin).host !== request.headers.host)
         {
             throw new StoreError(403, "bad_origin", "Cross-site request refused.");
         }
@@ -171,6 +204,10 @@ export function createApp(store: SaveStore, options: AppOptions): http.Server
             await store.setSort(revision, body.sort);
             break;
 
+        case "/api/settings/theme":
+            await store.setTheme(revision, body.theme);
+            break;
+
         default:
             throw new StoreError(404, "not_found", "Not found.");
         }
@@ -184,7 +221,8 @@ export function createApp(store: SaveStore, options: AppOptions): http.Server
         {
             if(! allowedHosts.has(request.headers.host ?? ""))
             {
-                throw new StoreError(421, "bad_host", "Open this page at http://localhost:" + options.port);
+                throw new StoreError(421, "bad_host", "Open this page at " +
+                    (externalOrigin ?? `http://localhost:${options.port}`));
             }
 
             const route = new URL(request.url ?? "/", "http://localhost").pathname;

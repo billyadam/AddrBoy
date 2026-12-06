@@ -13,7 +13,15 @@ card, ...).
 - Addresses are checked while you type with the console's rules (EIP-55, BIP-173/350,
   Base58Check, SOL, SUI, APT); paste them with or without spaces
 - The exchange recheck reminder, as on the handheld
-- The theme and the handheld's filter stay as the console set them
+- All four handheld themes across the page and dialogs: Field Guide, Net Link, Pocket LCD,
+  and Phosphor, with a selector that saves the choice in the handheld's format
+- Optional external origin for Tailscale Serve or another reverse proxy
+- The handheld's filter stays as the console set it; the web filter is separate
+
+Choose **Theme** above the wallets to change the saved theme. The handheld follows after you
+sync the save back. Reloads and background sync checks follow the theme in the file, including
+changes from another tab or the handheld. Theme changes use the same revision checks, backups,
+and safe writes as wallet edits; failed writes keep the last saved appearance.
 
 ## Requirements
 
@@ -33,6 +41,24 @@ Open <http://localhost:8788>. `.env`:
 |---|---|
 | `SRM_PATH` | The save file (gpSP's 128 KB `.srm`, or a 32 KB `.sav`). Absolute, `~/...`, or relative to `web/`. |
 | `PORT` | Port on `localhost` (default 8788, so it can run next to AuthBoy's web interface on 8787). |
+| `EXTERNAL_ORIGIN` | Optional browser origin for a reverse proxy, including scheme and external port. |
+
+For example, if a private Tailscale Serve endpoint forwards to `http://127.0.0.1:8788`, set its
+browser origin in `web/.env`, then restart the server:
+
+```dotenv
+EXTERNAL_ORIGIN=https://your-server.your-tailnet.ts.net:4442
+```
+
+Use the hostname and port you actually open in the browser. The origin has no credentials,
+path, query, or fragment. Local access continues to work, and the server still listens only
+on `127.0.0.1`. The proxy must preserve the browser's `Host` and `Origin` headers. Forwarded
+headers do not grant access. No CORS access is enabled.
+
+AddrBoy has no login, so keep the proxy restricted to trusted users/devices (for example, with
+Tailscale access controls or authentication at the proxy). Anyone with access to that endpoint
+can view and change the address book. `EXTERNAL_ORIGIN` allows that origin; it does not
+authenticate visitors.
 
 A blank save (all `00` or all `FF`, as a new emulator or cartridge has) is opened as an empty
 address book, as on the handheld. A save the handheld wouldn't read (damaged, or the old format 3)
@@ -84,9 +110,10 @@ and a change made from an older view of the wallets (another tab, a sync) is ref
 
 ## Security
 
-- The server listens on `127.0.0.1` only, refuses other host names (DNS rebinding) and cross-site
-  requests (changes must be same-origin JSON POSTs), and sends a strict Content-Security-Policy.
-  Nothing is loaded from other sites.
+- The server listens on `127.0.0.1` only and allows local hosts plus the explicitly configured
+  external origin (DNS rebinding protection). Changes must be JSON POSTs from an allowed origin
+  whose host matches the request's `Host`. It sends a strict Content-Security-Policy; nothing,
+  including the console font, is loaded from other sites.
 - The save holds public receiving addresses, so there's no password. What matters is that nobody
   else can change them, which is why the handheld stays the place to check them.
 
@@ -103,6 +130,7 @@ runs the TypeScript directly (type stripping); the browser scripts are served th
 | `server/store.ts` | The save file, changes, the date rules, safe writes |
 | `server/app.ts`, `server/main.ts` | HTTP routes and request checks; start-up |
 | `public/` | The page; `qr.ts` is AuthBoy web's port of the console's QR Code generator |
+| `public/fonts/` | Locally served console font, attribution and optional regeneration instructions |
 
 ## Tests
 
@@ -118,3 +146,20 @@ damaged saves, and a write cut short at every byte of an edit, delete, move and 
 With `tools/make_save` built (`make -C tools`), a test also reads the save it writes from
 `tools/wallets.example.json` with the ROM's own `storage.cpp`, and checks every wallet. Without it,
 that test is skipped.
+
+Tests also cover all four persisted theme IDs, preserved wallet records and file padding,
+invalid and stale theme changes, external origin validation, Host/Origin mismatches, and delayed
+theme responses and status polls. Browser behavior tests run the actual page script with a
+small DOM stand-in and controlled network responses.
+
+For the optional real-browser review, install tools and a browser outside the app:
+
+```sh
+npm install --prefix /tmp/addrboy-review-tools --no-save playwright @axe-core/playwright jsqr
+PLAYWRIGHT_BROWSERS_PATH=/tmp/addrboy-review-browsers node /tmp/addrboy-review-tools/node_modules/playwright/cli.js install chromium --only-shell
+ADDRBOY_REVIEW_TOOLS=/tmp/addrboy-review-tools PLAYWRIGHT_BROWSERS_PATH=/tmp/addrboy-review-browsers node tools/review-themes.mjs
+```
+
+The review creates a temporary save and screenshots. It checks each theme at desktop, 375 px
+and 320 px widths, dialogs, keyboard focus, accessibility, exact copied addresses, decoded QR
+contents, reloads and synced theme changes. It never opens the save configured in `web/.env`.

@@ -9,7 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createApp } from "../server/app.ts";
+import { createApp, normalizeExternalOrigin } from "../server/app.ts";
 import { SaveStore } from "../server/store.ts";
 import { makeSave, wallet } from "./helpers.ts";
 
@@ -18,7 +18,6 @@ let dir = "";
 let file = "";
 let server: http.Server;
 let port = 0;
-let origin = "";
 
 async function freePort(): Promise<number>
 {
@@ -40,19 +39,20 @@ interface Reply
     json: Record<string, any>;
 }
 
-function request(method: string, route: string, options: { body?: unknown; headers?: Record<string, string> } = {}): Promise<Reply>
+function request(method: string, route: string, options: { body?: unknown; headers?: Record<string, string>; port?: number } = {}): Promise<Reply>
 {
     return new Promise((resolve, reject) =>
     {
         const body = options.body === undefined ? undefined : JSON.stringify(options.body);
+        const targetPort = options.port ?? port;
         const req = http.request({
             host: "127.0.0.1",
-            port,
+            port: targetPort,
             method,
             path: route,
             headers: {
-                Host: `localhost:${port}`,
-                ...(body ? { "Content-Type": "application/json", Origin: origin } : {}),
+                Host: `localhost:${targetPort}`,
+                ...(body ? { "Content-Type": "application/json", Origin: `http://localhost:${targetPort}` } : {}),
                 ...options.headers,
             },
         }, (res) =>
@@ -89,7 +89,6 @@ before(async () =>
     await fs.writeFile(file, Buffer.concat([makeSave([wallet("Main wallet"), wallet("Alice", 3)]), Buffer.alloc(96 * 1024, 0xFF)]));
 
     port = await freePort();
-    origin = `http://localhost:${port}`;
     const store = new SaveStore(file);
     await store.refresh();
     server = createApp(store, { port, publicDir });
@@ -106,7 +105,7 @@ test("serves the page with security headers; TypeScript is served as JavaScript"
 {
     const page = await request("GET", "/");
     assert.equal(page.status, 200);
-    assert.match(page.headers["content-security-policy"] ?? "", /script-src 'self'/);
+    assert.match(String(page.headers["content-security-policy"] ?? ""), /script-src 'self'/);
     assert.equal(page.headers["x-content-type-options"], "nosniff");
     assert.match(page.body, /<title>AddrBoy<\/title>/);
 
@@ -120,6 +119,13 @@ test("serves the page with security headers; TypeScript is served as JavaScript"
 
     assert.match((await request("GET", "/app.js")).body, /from "\.\/addresses\.js"/);
     assert.equal((await request("GET", "/favicon.svg")).status, 200);
+    for(const theme of ["net-link", "pocket-lcd", "phosphor"])
+    {
+        const icon = await request("GET", `/favicon-${theme}.svg`);
+        assert.equal(icon.status, 200);
+        assert.match(icon.body, /Book Boy/);
+    }
+    assert.equal((await request("GET", "/fonts/addrboy-fixed.otf")).headers["content-type"], "font/otf");
     assert.equal((await request("GET", "/server/store.ts")).status, 404);
     assert.equal((await request("GET", "/../.env")).status, 404);
 });
@@ -192,4 +198,111 @@ test("add, edit, move, sort and delete through the API", async () =>
     book = (await request("POST", "/api/wallets/delete", { body: { revision: book.revision, index: 0 } })).json.book;
     assert.deepEqual(book.wallets.map((item: any) => item.name), ["Daily", "Alice"]);
     assert.equal((await fs.stat(file)).size, 128 * 1024);
+});
+
+test("theme changes use the revision checks and return the saved theme", async () =>
+{
+    let book = (await request("GET", "/api/status")).json.book;
+    const invalid = await request("POST", "/api/settings/theme", { body: { revision: book.revision, theme: 1 } });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.json.error, "bad_theme");
+
+    for(const theme of ["Net Link", "Pocket LCD", "Phosphor", "Field Guide"])
+    {
+        const previous = book;
+        const reply = await request("POST", "/api/settings/theme", { body: { revision: book.revision, theme } });
+        assert.equal(reply.status, 200);
+        book = reply.json.book;
+        assert.equal(book.theme, theme);
+        assert.deepEqual(book.wallets, previous.wallets);
+        assert.equal(book.sort, previous.sort);
+        assert.equal((await request("POST", "/api/settings/theme", {
+            body: { revision: previous.revision, theme: "Phosphor" },
+        })).status, 409);
+    }
+});
+
+test("external origins are optional and must contain only an HTTP(S) origin", () =>
+{
+    for(const [value, expected] of [
+        ["https://SERVER.example:4442/", "https://server.example:4442"],
+        ["https://server.example:443", "https://server.example"],
+        ["http://server.example:80/", "http://server.example"],
+        ["http://[::1]:4442", "http://[::1]:4442"],
+    ])
+    {
+        assert.equal(normalizeExternalOrigin(value), expected);
+    }
+
+    for(const value of ["", "example.com", "ftp://example.com", "https://user:pass@example.com",
+        "https://example.com/path", "https://example.com/?q=1", "https://example.com/#hash", "null"])
+    {
+        assert.throws(() => normalizeExternalOrigin(value), /EXTERNAL_ORIGIN/);
+        assert.throws(() => createApp(new SaveStore(file), { port, publicDir, externalOrigin: value }), /EXTERNAL_ORIGIN/);
+    }
+});
+
+test("external access is refused unless explicitly configured; forwarded headers grant no access", async () =>
+{
+    const headers = { Host: "addrboy.example:4442", "X-Forwarded-Host": `localhost:${port}`, "X-Forwarded-Proto": "http" };
+    assert.equal((await request("GET", "/", { headers })).status, 421);
+    const book = (await request("GET", "/api/status")).json.book;
+    assert.equal((await request("POST", "/api/settings/theme", {
+        body: { revision: book.revision, theme: "Phosphor" },
+        headers: { Origin: "https://addrboy.example:4442" },
+    })).status, 403);
+});
+
+test("configured reverse proxy supports reads and same-origin writes while rejecting cross-host requests", async () =>
+{
+    const store = new SaveStore(file);
+    await store.refresh();
+    const externalOrigin = "https://addrboy.example:4442";
+    const externalHost = "addrboy.example:4442";
+    const proxyPort = await freePort();
+    const proxy = createApp(store, { port: proxyPort, publicDir, externalOrigin: externalOrigin + "/" });
+    await new Promise<void>((resolve) => proxy.listen(proxyPort, "127.0.0.1", resolve));
+
+    try
+    {
+        assert.equal((await request("GET", "/", { port: proxyPort, headers: { Host: externalHost } })).status, 200);
+        const status = await request("GET", "/api/status", { port: proxyPort, headers: { Host: externalHost } });
+        const body = { revision: status.json.book.revision, theme: "Net Link" };
+
+        for(const [Host, Origin] of [
+            [externalHost, "https://evil.example"],
+            [externalHost, "http://addrboy.example:4442"],
+            [externalHost, "https://addrboy.example:4443"],
+            [externalHost, "null"],
+            [externalHost, ""],
+            [externalHost, `http://localhost:${proxyPort}`],
+            [`localhost:${proxyPort}`, externalOrigin],
+            [`localhost:${proxyPort}`, `http://127.0.0.1:${proxyPort}`],
+        ])
+        {
+            const refused = await request("POST", "/api/settings/theme", {
+                port: proxyPort, body,
+                headers: { Host, Origin, "X-Forwarded-Host": externalHost, "X-Forwarded-Proto": "https" },
+            });
+            assert.equal(refused.status, 403, `${Host} / ${Origin}`);
+        }
+
+        const wrongHost = await request("GET", "/api/status", { port: proxyPort, headers: { Host: "evil.example" } });
+        assert.equal(wrongHost.status, 421);
+        assert.match(wrongHost.json.message, /https:\/\/addrboy.example:4442/);
+
+        const saved = await request("POST", "/api/settings/theme", {
+            port: proxyPort, body, headers: { Host: externalHost, Origin: externalOrigin },
+        });
+        assert.equal(saved.status, 200);
+        assert.equal(saved.json.book.theme, "Net Link");
+        assert.equal(saved.headers["access-control-allow-origin"], undefined);
+        assert.equal((await request("POST", "/api/settings/theme", {
+            port: proxyPort, body: { revision: saved.json.book.revision, theme: "Field Guide" },
+        })).status, 200, "local access still works");
+    }
+    finally
+    {
+        await new Promise((resolve) => proxy.close(resolve));
+    }
 });
