@@ -11,3 +11,6 @@ __pycache__/
 !tools/wallets.example.json
 # Design handoffs are kept locally, not in the repository.
 addrboy_handoff*/
+# The web interface's local settings (SRM_PATH) and backups next to a save.
+web/.env
+*.bak

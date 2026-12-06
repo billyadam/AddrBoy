@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>AddrBoy</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/style.css">
+    <script type="module" src="/app.js"></script>
+</head>
+<body>
+    <header class="header">
+        <div class="header-title">
+            <img src="/favicon.svg" alt="" class="header-logo">
+            <h1>AddrBoy</h1>
+        </div>
+        <div class="header-clock">
+            <span id="header-date">----------</span>
+            <span id="header-file"></span>
+        </div>
+    </header>
+
+    <main>
+        <!-- Shown while loading, and for a missing / unusable file. -->
+        <section id="screen-message" class="screen card" hidden>
+            <h2 id="message-title">Loading...</h2>
+            <p id="message-text"></p>
+            <p class="file-line"><code id="message-file"></code></p>
+            <button type="button" id="message-retry" class="button" hidden>Check again</button>
+        </section>
+
+        <section id="screen-book" class="screen" hidden>
+            <div class="toolbar">
+                <button type="button" class="button primary" id="add-button">+ New wallet</button>
+                <div class="filters" id="filters" role="group" aria-label="Filter"></div>
+                <span class="toolbar-gap"></span>
+                <label class="sort">
+                    Sort
+                    <select id="sort-select">
+                        <option value="az">A - Z</option>
+                        <option value="za">Z - A</option>
+                        <option value="custom">Custom</option>
+                    </select>
+                </label>
+            </div>
+
+            <div class="book">
+                <div class="book-list">
+                    <ol id="wallet-list" class="wallet-list"></ol>
+                    <p id="empty-list" class="card empty" hidden></p>
+                </div>
+
+                <section id="detail" class="detail card" aria-live="polite">
+                    <p id="detail-empty" class="dim">Select a wallet to see its addresses.</p>
+                    <div id="detail-body" hidden>
+                        <div class="detail-head">
+                            <span class="type-badge" id="detail-type"></span>
+                            <h2 id="detail-name"></h2>
+                        </div>
+                        <div class="detail-actions">
+                            <button type="button" class="button" id="edit-button">Edit</button>
+                            <button type="button" class="button" id="delete-button">Delete</button>
+                        </div>
+                        <p id="detail-recheck" class="warning" hidden></p>
+                        <ul id="detail-addresses" class="address-list"></ul>
+                    </div>
+                </section>
+            </div>
+
+            <footer class="footer">
+                <span id="footer-count"></span>
+                <span id="footer-file"></span>
+                <span id="footer-status" role="status"></span>
+            </footer>
+        </section>
+    </main>
+
+    <template id="row-template">
+        <li class="row">
+            <button type="button" class="row-select">
+                <span class="type-badge"></span>
+                <span class="row-text">
+                    <span class="row-name"></span>
+                    <span class="row-chips"></span>
+                </span>
+                <span class="row-flag" title="Exchange address due for a recheck" hidden>!</span>
+            </button>
+            <span class="row-actions">
+                <button type="button" class="icon-button move-up" title="Move up" aria-label="Move up">&#9650;</button>
+                <button type="button" class="icon-button move-down" title="Move down" aria-label="Move down">&#9660;</button>
+            </span>
+        </li>
+    </template>
+
+    <template id="address-template">
+        <li class="address">
+            <div class="address-head">
+                <span class="ticker"></span>
+                <span class="address-network"></span>
+                <span class="address-kind"></span>
+            </div>
+            <p class="address-text mono"></p>
+            <div class="address-foot">
+                <span class="address-dates dim"></span>
+                <span class="address-buttons">
+                    <button type="button" class="button small copy">Copy</button>
+                    <button type="button" class="button small qr-button">QR</button>
+                </span>
+            </div>
+        </li>
+    </template>
+
+    <!-- New / edit wallet -->
+    <dialog id="edit-dialog" class="dialog wide">
+        <form id="edit-form" autocomplete="off">
+            <h3 id="edit-title"></h3>
+            <div class="field-row">
+                <label class="field grow">
+                    Name
+                    <input id="input-name" class="input" maxlength="20" spellcheck="false" required>
+                </label>
+                <label class="field">
+                    Type
+                    <select id="input-type" class="input"></select>
+                </label>
+            </div>
+            <div id="address-fields"></div>
+            <p class="dim small-print">A new or changed address is dated today and shows as not yet checked.
+                Confirm it on the handheld's screen before you use it.</p>
+            <p id="edit-error" class="error" role="alert"></p>
+            <div class="dialog-buttons">
+                <button type="button" class="button" id="edit-cancel">Cancel</button>
+                <button type="submit" class="button primary" id="edit-submit">Save</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="delete-dialog" class="dialog">
+        <form id="delete-form">
+            <h3 id="delete-title"></h3>
+            <p class="dim">Its addresses are removed from the save. The previous file is kept as <code>.bak</code>.</p>
+            <p id="delete-error" class="error" role="alert"></p>
+            <div class="dialog-buttons">
+                <button type="button" class="button" id="delete-cancel">Cancel</button>
+                <button type="submit" class="button danger" id="delete-submit">Delete</button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="qr-dialog" class="dialog qr-dialog">
+        <form method="dialog">
+            <h3 id="qr-title"></h3>
+            <div class="qr-choices" id="qr-choices" role="group" aria-label="QR Code contents"></div>
+            <div id="qr-code" class="qr"></div>
+            <p id="qr-note" class="dim"></p>
+            <p class="qr-payload mono" id="qr-payload"></p>
+            <div class="dialog-buttons">
+                <a id="qr-open" class="button" target="_blank" rel="noopener noreferrer" hidden>Open explorer</a>
+                <button value="close" class="button primary">Done</button>
+            </div>
+        </form>
+    </dialog>
+</body>
+</html>
