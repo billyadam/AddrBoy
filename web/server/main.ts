@@ -1,5 +1,5 @@
 // AddrBoy web: a local server for the handheld's save file.
-//   npm start   (reads web/.env: SRM_PATH, PORT)
+//   npm start   (reads web/.env: SRM_PATH, PORT, EXTERNAL_ORIGIN)
 //
 // Listens on 127.0.0.1 only. The save file's path comes from SRM_PATH, so it opens the same file
 // every time; nothing is chosen in the browser.
@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createApp } from "./app.ts";
+import { createApp, normalizeExternalOrigin } from "./app.ts";
 import { SaveStore, fileWritable } from "./store.ts";
 
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,11 +39,25 @@ if(! Number.isInteger(port) || port < 1 || port > 65535)
     fail(`PORT must be a number from 1 to 65535 (got "${process.env.PORT}").`);
 }
 
+let externalOrigin = process.env.EXTERNAL_ORIGIN?.trim() || undefined;
+
+if(externalOrigin)
+{
+    try
+    {
+        externalOrigin = normalizeExternalOrigin(externalOrigin);
+    }
+    catch(error)
+    {
+        fail((error as Error).message);
+    }
+}
+
 const filePath = path.resolve(webDir, srmPath.replace(/^~(?=$|\/)/, process.env.HOME ?? "~"));
 const store = new SaveStore(filePath);
 await store.refresh();
 
-const server = createApp(store, { port, publicDir: path.join(webDir, "public") });
+const server = createApp(store, { port, publicDir: path.join(webDir, "public"), externalOrigin });
 
 server.on("error", (error: NodeJS.ErrnoException) =>
 {
@@ -55,6 +69,12 @@ server.on("error", (error: NodeJS.ErrnoException) =>
 server.listen(port, "127.0.0.1", async () =>
 {
     console.log(`AddrBoy web: http://localhost:${port}`);
+
+    if(externalOrigin)
+    {
+        console.log(`External:    ${externalOrigin}`);
+    }
+
     console.log(`Save file:   ${filePath}`);
     console.log(`Status:      ${store.state}${store.fileSize ? ` (${store.fileSize / 1024} KB)` : ""}`);
 

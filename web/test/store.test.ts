@@ -224,6 +224,71 @@ test("an edit that changes nothing doesn't write the file", async () =>
     await assert.rejects(fs.access(`${file}.bak`));
 });
 
+test("all four themes persist in the handheld format without changing wallets or other preferences", async () =>
+{
+    const before = await writeSrm(makeSave([wallet("B", 2), wallet("A", 3)], blankSram(),
+        { filter: 3, theme: 3, sort: 2 }));
+    const store = await open();
+    const wallets = store.view().wallets;
+
+    for(const [index, theme] of addresses.themeNames.entries())
+    {
+        const previous = await fs.readFile(file);
+        await store.setTheme(store.revision, theme);
+        const saved = await fs.readFile(file);
+        const loaded = ready(format.loadSave(saved));
+        assert.equal(loaded.book.theme, index);
+        assert.equal(loaded.directory.theme, index);
+        assert.equal(loaded.book.filter, 3);
+        assert.equal(loaded.book.sort, 2);
+        assert.deepEqual(store.view().wallets, wallets);
+        assert.ok(saved.subarray(format.recordsOffset).equals(before.subarray(format.recordsOffset)),
+            "wallet records and the remaining 96 KB stay byte-for-byte intact");
+        assert.ok((await fs.readFile(`${file}.bak`)).equals(previous));
+        assert.equal((await open()).view().theme, theme, "a fresh store sees the saved theme");
+    }
+});
+
+test("invalid and stale theme changes never overwrite a newer save", async () =>
+{
+    const before = await writeSrm(makeSave([wallet("Keep")]));
+    const store = await open();
+
+    for(const theme of [null, undefined, 0, 1, {}, [], "__proto__", "Classic Original", "phosphor"])
+    {
+        await rejects(store.setTheme(store.revision, theme), "bad_theme");
+        assert.ok((await fs.readFile(file)).equals(before));
+    }
+
+    const revision = store.revision;
+    const synced = await writeSrm(makeSave([wallet("Synced")], blankSram(), { filter: 2, theme: 2, sort: 1 }));
+    await rejects(store.setTheme(revision, "Phosphor"), "stale");
+    assert.ok((await fs.readFile(file)).equals(synced));
+    assert.equal(store.view().theme, "Pocket LCD");
+});
+
+test("selecting the saved theme is a no-op; a blank save can persist a theme", async () =>
+{
+    await writeSrm(blankSram());
+    const store = await open();
+    await store.setTheme(store.revision, "Phosphor");
+    assert.equal((await open()).view().theme, "Phosphor");
+    await fs.rm(`${file}.bak`);
+    const before = await fs.stat(file);
+    await store.setTheme(store.revision, "Phosphor");
+    assert.equal((await fs.stat(file)).mtimeMs, before.mtimeMs);
+    await assert.rejects(fs.access(`${file}.bak`));
+
+    for(const bytes of [Buffer.alloc(100), blankSram(0x42)])
+    {
+        await fs.writeFile(file, bytes);
+        await rejects(store.setTheme(store.revision, "Net Link"), "not_ready");
+        assert.ok((await fs.readFile(file)).equals(bytes));
+    }
+    await fs.rm(file);
+    await rejects(store.setTheme(store.revision, "Net Link"), "not_ready");
+});
+
 test("changes from two requests at once are applied one after the other", async () =>
 {
     await writeSrm(blankSram());

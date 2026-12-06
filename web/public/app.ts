@@ -99,6 +99,10 @@ const screens = {
 };
 
 const ui = {
+    favicon: element<HTMLLinkElement>("favicon"),
+    headerLogo: element<HTMLImageElement>("header-logo"),
+    themeName: element("theme-name"),
+    themeSelect: element<HTMLSelectElement>("theme-select"),
     headerDate: element("header-date"),
     headerFile: element("header-file"),
     messageTitle: element("message-title"),
@@ -151,9 +155,35 @@ const ui = {
 
 let status: StatusResponse | null = null;
 let view: BookView | null = null;
+let statusVersion = 0;                 // prevents an older poll replacing a newer save response
+let refreshSequence = 0;
 let filter = 0;                         // 0 all, else type + 1 (this page only; not saved)
 let selected: { index: number; name: string } | null = null;
 const walletsChangedMessage = "Wallets changed. Please select the wallet again.";
+
+// CSS identifiers are independent of the indices stored in the handheld's save.
+const themeIds = new Map([
+    ["Field Guide", "field-guide"],
+    ["Net Link", "net-link"],
+    ["Pocket LCD", "pocket-lcd"],
+    ["Phosphor", "phosphor"],
+]);
+
+function applyTheme(name?: string): void
+{
+    const theme = name && themeIds.has(name) ? name : "Field Guide";
+    const id = themeIds.get(theme)!;
+    document.documentElement.dataset.theme = id;
+    ui.themeName.textContent = theme;
+    ui.themeSelect.value = theme;
+    const icon = id === "field-guide" ? "/favicon.svg" : `/favicon-${id}.svg`;
+
+    if(ui.favicon.getAttribute("href") !== icon)
+    {
+        ui.favicon.setAttribute("href", icon);
+        ui.headerLogo.src = icon;
+    }
+}
 
 function showScreen(name: keyof typeof screens): void
 {
@@ -195,7 +225,9 @@ function shortAddress(address: string): string
 // own: the response to this page's own change, so a new revision isn't news.
 function applyStatus(next: StatusResponse, own = false): void
 {
+    ++statusVersion;
     status = next;
+    applyTheme(next.book?.theme);
     ui.messageFile.textContent = next.file;
     ui.headerFile.textContent = next.file;
     ui.messageRetry.hidden = true;
@@ -421,12 +453,26 @@ async function copyText(button: HTMLButtonElement, text: string): Promise<void>
 
 async function refreshStatus(): Promise<void>
 {
+    const version = statusVersion;
+    const sequence = ++refreshSequence;
+
     try
     {
-        applyStatus(await call<StatusResponse>("/api/status"));
+        const next = await call<StatusResponse>("/api/status");
+
+        if(version === statusVersion && sequence === refreshSequence)
+        {
+            applyStatus(next);
+        }
     }
     catch
     {
+        if(version !== statusVersion || sequence !== refreshSequence)
+        {
+            return;
+        }
+
+        ++statusVersion;
         view = null;
         closeDialogs();
         ui.messageTitle.textContent = "Can't reach the server";
@@ -493,6 +539,13 @@ async function change(route: string, body: Record<string, unknown>, revision: st
     try
     {
         const result = await call<StatusResponse>(route, { ...body, revision });
+
+        // A delayed save must not replace a newer synced book or reopen an unusable save.
+        if(! view || view.revision !== revision)
+        {
+            return null;
+        }
+
         applyStatus(result, true);
         setFooterStatus("Saved to file");
         return result;
@@ -510,6 +563,29 @@ ui.sortSelect.addEventListener("change", () =>
     if(view)
     {
         change("/api/settings/sort", { sort: ui.sortSelect.value }, view.revision);
+    }
+});
+
+ui.themeSelect.addEventListener("change", async () =>
+{
+    if(! view || ui.themeSelect.disabled)
+    {
+        return;
+    }
+
+    const revision = view.revision;
+    const theme = ui.themeSelect.value;
+    ui.themeSelect.disabled = true;
+
+    try
+    {
+        // The page follows the saved theme, including when a write fails.
+        await change("/api/settings/theme", { theme }, revision);
+    }
+    finally
+    {
+        ui.themeSelect.disabled = false;
+        applyTheme(view?.theme);
     }
 });
 

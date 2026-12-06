@@ -1,19 +1,22 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="field-guide">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="no-referrer">
     <title>AddrBoy</title>
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link id="favicon" rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/style.css">
     <script type="module" src="/app.js"></script>
 </head>
 <body>
     <header class="header">
         <div class="header-title">
-            <img src="/favicon.svg" alt="" class="header-logo">
-            <h1>AddrBoy</h1>
+            <img id="header-logo" src="/favicon.svg" alt="" class="header-logo">
+            <div>
+                <h1>AddrBoy</h1>
+                <p class="header-theme" id="theme-name">Field Guide</p>
+            </div>
         </div>
         <div class="header-clock">
             <span id="header-date">----------</span>
@@ -43,6 +46,17 @@
                         <option value="custom">Custom</option>
                     </select>
                 </label>
+            </div>
+
+            <div class="appearance">
+                <label for="theme-select">Theme</label>
+                <select id="theme-select" aria-describedby="theme-hint">
+                    <option selected>Field Guide</option>
+                    <option>Net Link</option>
+                    <option>Pocket LCD</option>
+                    <option>Phosphor</option>
+                </select>
+                <span id="theme-hint">Handheld follows after syncing.</span>
             </div>
 
             <div class="book">
@@ -112,7 +126,7 @@
     </template>
 
     <!-- New / edit wallet -->
-    <dialog id="edit-dialog" class="dialog wide">
+    <dialog id="edit-dialog" class="dialog wide" aria-labelledby="edit-title">
         <form id="edit-form" autocomplete="off">
             <h3 id="edit-title"></h3>
             <div class="field-row">
@@ -136,7 +150,7 @@
         </form>
     </dialog>
 
-    <dialog id="delete-dialog" class="dialog">
+    <dialog id="delete-dialog" class="dialog" aria-labelledby="delete-title">
         <form id="delete-form">
             <h3 id="delete-title"></h3>
             <p class="dim">Its addresses are removed from the save. The previous file is kept as <code>.bak</code>.</p>
@@ -148,7 +162,7 @@
         </form>
     </dialog>
 
-    <dialog id="qr-dialog" class="dialog qr-dialog">
+    <dialog id="qr-dialog" class="dialog qr-dialog" aria-labelledby="qr-title">
         <form method="dialog">
             <h3 id="qr-title"></h3>
             <div class="qr-choices" id="qr-choices" role="group" aria-label="QR Code contents"></div>

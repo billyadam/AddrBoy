@@ -466,6 +466,24 @@ export class SaveStore
         });
     }
 
+    setTheme(revision: string, name: unknown): Promise<void>
+    {
+        const theme = typeof name === "string" ? addresses.themeNames.indexOf(name as typeof addresses.themeNames[number]) : -1;
+
+        if(theme < 0)
+        {
+            return Promise.reject(new StoreError(400, "bad_theme", "Unknown theme."));
+        }
+
+        return this.change(revision, (writer) =>
+        {
+            if(writer.book.theme !== theme)
+            {
+                writer.preferences(writer.book.filter, theme, writer.book.sort);
+            }
+        });
+    }
+
     setSort(revision: string, mode: unknown): Promise<void>
     {
         const sort = addresses.sortModes.indexOf(mode as addresses.SortMode);
